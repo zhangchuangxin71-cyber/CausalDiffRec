@@ -1,0 +1,20 @@
+{
+  "num_users": 5850,
+  "num_items": 9846,
+  "total_nodes": 15696,
+  "total_interactions": 338967,
+  "edges": {
+    "train": 189821,
+    "val": 27117,
+    "iid_test": 54236,
+    "ood_test": 67793
+  },
+  "feature_dim": 64,
+  "split": {
+    "ood_ratio": 0.2,
+    "train_ratio": 0.7,
+    "val_ratio": 0.1,
+    "popularity_buckets": 10
+  },
+  "mode": "resplit"
+}

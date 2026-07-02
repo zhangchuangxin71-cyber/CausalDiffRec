@@ -1,0 +1,27 @@
+{
+  "num_users": 8735,
+  "num_items": 13143,
+  "total_nodes": 21878,
+  "total_interactions": 363638,
+  "edges": {
+    "train": 203637,
+    "val": 29091,
+    "iid_test": 58183,
+    "ood_test": 72727
+  },
+  "feature_dim": 64,
+  "density": 0.0031674651355019057,
+  "split": {
+    "ood_ratio": 0.2,
+    "train_ratio": 0.7,
+    "val_ratio": 0.1,
+    "popularity_buckets": 10
+  },
+  "filter": {
+    "min_rating": 4.0,
+    "min_user_inter": 25,
+    "min_item_inter": 50
+  },
+  "mode": "resplit",
+  "original_feature_dim": 128
+}

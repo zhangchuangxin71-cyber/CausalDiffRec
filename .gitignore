@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+
+# Large pre-trained models
+Qwen2-1.5B-Instruct/
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
