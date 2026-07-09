@@ -22,25 +22,25 @@ def l2_reg_loss(reg, *args):
 
 
 def get_user_item_matrix(graph):
-    edge_index = torch.stack(graph.edges())
+    src, dst = graph.edges()
+    src_np = src.numpy()
+    dst_np = dst.numpy()
 
-    max_user = max(set(edge_index[0].tolist()))
-    max_item = max(set(edge_index[1].tolist()))
+    max_user = src_np.max()
+    max_item = dst_np.max()
 
-    num_user = max_user + 1
-    num_item = max_item - max_user
+    num_user = int(max_user) + 1
+    num_item = int(max_item) - int(max_user)
     print("the number of users: {0}".format(num_user))
     print("the number of items: {0}".format(num_item))
 
-    row, col, entries = [], [], []
-    for edge in edge_index.t().tolist():
-        row.append(edge[0])
-        col.append(edge[1] - max_user - 1)
-        entries.append(1.0)
-    num_max = find_min_number(col)
+    col = dst_np - max_user - 1
+    entries = np.ones_like(src_np, dtype=np.float32)
 
-    interaction_mat = sp.csr_matrix((entries, (row, col)), shape=(num_user, num_item),
+    interaction_mat = sp.csr_matrix((entries, (src_np, col)), shape=(num_user, num_item),
                                     dtype=np.float32)
+
+    return interaction_mat, num_user, num_item
 
     # save_sparse_matrix_to_pickle(interaction_mat, 'interaction_matrix.pkl')
     # print("最大用户编号{0}".format(max_user))
@@ -252,43 +252,104 @@ def ranking_evaluation(origin, res, N):
 
 
 import torch
+import torch.nn.functional as F
+
+
+def l_sem_cons_v2(env_invariant, z_semantic, reduction='mean'):
+    """
+    Phase 2 semantic consistency loss: aligns diffusion output with fixed LLM anchors.
+
+    This REPLACES the old L_sem_cons = MSE(z_sem_k, z_sem_baseline) which constrained
+    the learned GCN output across perturbed environments.
+
+    New formulation:
+        L = 0.7 * MSE(E_inv, z_sem) + 0.3 * (1 - cosine_sim)
+
+    - MSE constrains magnitude: diffusion output should be at the same scale as LLM knowledge
+    - Cosine distance constrains direction: the "meaning" should align with LLM understanding
+
+    Args:
+        env_invariant: [N, d] E_inv = pred_xstart from diffusion model
+        z_semantic:   [N, d] fixed LLM semantic anchors (from Phase 1 preprocessing)
+        reduction: 'mean' or 'sum'
+
+    Returns:
+        scalar loss
+    """
+    mse = F.mse_loss(env_invariant, z_semantic, reduction=reduction)
+    cos_sim = F.cosine_similarity(env_invariant, z_semantic, dim=-1)
+    cos_loss = (1.0 - cos_sim)
+    if reduction == 'mean':
+        cos_loss = cos_loss.mean()
+    elif reduction == 'sum':
+        cos_loss = cos_loss.sum()
+    return 0.7 * mse + 0.3 * cos_loss
+
+
+def generator_edge_prior_loss(kept_mask, edge_scores):
+    """
+    Penalizes Generator for removing high-LLM-score edges or retaining low-score edges.
+
+    loss = -mean((2*score - 1) * kept)
+    High-score edges (score near 1) contribute negative loss when kept (rewarded).
+    Low-score edges (score near 0) contribute positive loss when kept (penalized).
+
+    Args:
+        kept_mask: [E] binary tensor (1 if edge kept, 0 if dropped)
+        edge_scores: [E] LLM reliability scores in [0, 1]
+
+    Returns:
+        scalar loss
+    """
+    target = 2.0 * edge_scores - 1.0  # [-1, 1]: positive for reliable edges
+    return -torch.mean(target * kept_mask.float())
 
 
 def get_origin_user_interaction_list(graph):
-    user_interactions = {}
-
     edges = graph.edges()
     src_nodes, dst_nodes = edges
 
-    user_set = set(src_nodes.numpy())
+    src_np = src_nodes.numpy()
+    dst_np = dst_nodes.numpy()
 
-    for user_id in user_set:
-        interaction_indices = (src_nodes == user_id).nonzero(as_tuple=True)[0]
+    user_set = set(src_np)
 
-        interacted_items = dst_nodes[interaction_indices].numpy()
+    # Vectorized group-by: use argsort to group items by user
+    sort_idx = np.argsort(src_np)
+    sorted_src = src_np[sort_idx]
+    sorted_dst = dst_np[sort_idx]
 
-        user_interactions[user_id] = {str(item_id): 1.0 for item_id in interacted_items}
+    # Find boundaries between users
+    boundaries = np.where(sorted_src[1:] != sorted_src[:-1])[0] + 1
+    boundaries = np.concatenate([[0], boundaries, [len(sorted_src)]])
+
+    user_interactions = {}
+    for i in range(len(boundaries) - 1):
+        user_id = sorted_src[boundaries[i]]
+        items = sorted_dst[boundaries[i]:boundaries[i + 1]]
+        user_interactions[int(user_id)] = {str(int(item_id)): 1.0 for item_id in items}
 
     return user_interactions, user_set
 
 
-def get_rec_list(user_set, scores, max_user_id):
+def get_rec_list(user_set, scores, max_user_id, top_k=100):
     rec_list = {}
     user_list = list(user_set)
-
     user_indices_tensor = torch.tensor(user_list, dtype=torch.long)
 
-    sorted_indices = torch.argsort(scores[user_indices_tensor], descending=True, dim=1)
+    user_scores = scores[user_indices_tensor]  # (n_users, n_items)
 
-    sorted_item_indices = sorted_indices + max_user_id
-    # print(sorted_item_indices)
+    # Use topk instead of full argsort (much faster)
+    top_scores, top_indices = torch.topk(user_scores, k=min(top_k, user_scores.shape[1]),
+                                         dim=1, largest=True)
+
+    top_indices_np = top_indices.numpy()
+    top_scores_np = top_scores.numpy()
 
     for idx, user_index in enumerate(user_indices_tensor):
-        sorted_user_scores = scores[user_index][sorted_indices[idx]]
-        sorted_items = sorted_item_indices[idx]
-
-        formatted_scores = list(zip(map(str, sorted_items.tolist()), sorted_user_scores.tolist()))
-        rec_list[int(user_index)] = formatted_scores
+        items = (top_indices_np[idx] + max_user_id).astype(str).tolist()
+        scores_list = top_scores_np[idx].tolist()
+        rec_list[int(user_index)] = list(zip(items, scores_list))
 
     return rec_list
 

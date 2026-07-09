@@ -31,7 +31,7 @@ parser.add_argument('--sampling_noise', type=bool, default=False, help='sampling
 parser.add_argument('--sampling_steps', type=int, default=100, help='steps for sampling/denoising')
 parser.add_argument('--reweight', type=bool, default=True, help='assign different weight to different timestep or not')
 
-# params for semantic anchor guidance
+# params for semantic anchor guidance (original learned GCN)
 parser.add_argument('--semantic_dim', type=int, default=32, help='dimension of semantic anchor features')
 parser.add_argument('--lambda_sem', type=float, default=0.05, help='weight for semantic consistency loss')
 parser.add_argument('--ema_momentum', type=float, default=0.8, help='EMA momentum for causal weights')
@@ -40,6 +40,20 @@ parser.add_argument('--no_semantic', action='store_true', default=False, help='d
 parser.add_argument('--num_envs', type=int, default=2, help='number of perturbed environments (K) for causal invariance')
 parser.add_argument('--gcn_layers', type=int, default=1, help='number of GCN layers in VGAE encoder (1 or 3)')
 parser.add_argument('--generator_rank', type=int, default=64, help='rank of low-rank generator (B_k = U_k @ V_k^T)')
+
+# params for Phase 2: LLM causal reasoning anchors (fixed, not learned)
+parser.add_argument('--use_llm_anchors', action='store_true', default=False,
+                    help='use fixed LLM causal reasoning anchors instead of learned GCN')
+parser.add_argument('--llm_anchor_path', type=str, default=None,
+                    help='path to llm_semantic_anchors.pt (default: ./dataset/<dataset>/llm_semantic_anchors.pt)')
+parser.add_argument('--llm_edge_score_path', type=str, default=None,
+                    help='path to llm_edge_scores.npz for LLM-guided Generator')
+parser.add_argument('--generator_prior_strength', type=float, default=0.3,
+                    help='LLM edge score prior strength in Generator [0,1]')
+parser.add_argument('--lambda_sem_cons', type=float, default=0.1,
+                    help='weight for L_sem_cons_v2 = MSE(E_inv, z_semantic)')
+parser.add_argument('--anchor_proj_dim', type=int, default=8,
+                    help='semantic anchor projection dimension (matches env_emb dim)')
 
 # OOD evaluation & data split
 parser.add_argument('--ood_type', type=str, default='popularity',
@@ -54,5 +68,9 @@ parser.add_argument('--val_interval', type=int, default=1,
                     help='validation interval in epochs')
 parser.add_argument('--save_best', action='store_true', default=False,
                     help='save best model checkpoint based on validation performance')
+parser.add_argument('--diagnostic', action='store_true', default=False,
+                    help='enable diagnostic mode: skip LightGCN eval, per-epoch IID/OOD, embedding stats')
+parser.add_argument('--diagnostic_epochs', type=int, default=5,
+                    help='max epochs for diagnostic mode (default 5)')
 
 args = parser.parse_args()
